@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud File Manager</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body><main>
+  <h1>Cloud File Manager</h1>
+  <p>Delete <strong class="filename">{{ key }}</strong>?</p>
+  <p class="hint">S3 versioning keeps a recoverable copy.</p>
+  <form class="confirm" action="{{ url_for('delete') }}" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+    <input type="hidden" name="key" value="{{ key }}">
+    <button type="submit" class="danger">Delete</button>
+    <a href="{{ url_for('index') }}">Cancel</a>
+  </form>
+</main></body>
+</html>

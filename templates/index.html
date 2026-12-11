@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud File Manager</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main>
+    <h1>Cloud File Manager</h1>
+    {% if config.ENVIRONMENT_LABEL != 'AWS deployment' %}<p class="hint">Local preview — simulated S3</p>{% endif %}
+    {% for category, message in get_flashed_messages(with_categories=true) %}
+      <p class="{{ category }}" role="status">{{ message }}</p>
+    {% endfor %}
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <form action="{{ url_for('upload') }}" method="post" enctype="multipart/form-data">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+      <div class="upload">
+        <label for="file" class="visually-hidden">File</label>
+        <input id="file" name="file" type="file" required aria-describedby="file-help">
+        <button type="submit">Upload</button>
+      </div>
+      <p id="file-help" class="hint">10 MB max.</p>
+    </form>
+    <div class="bar">
+      <h2>Files</h2>
+      {% if files %}<span class="hint">{{ files|length }} file{{ 's' if files|length != 1 }} · {{ total_bytes|filesize }}</span>{% endif %}
+      <a href="{{ url_for('index') }}">Refresh</a>
+    </div>
+    {% if files %}
+      <table>
+        <thead><tr><th scope="col">Name</th><th scope="col">Size</th><th scope="col"><span class="visually-hidden">Actions</span></th></tr></thead>
+        <tbody>
+          {% for file in files %}<tr><td class="filename">{{ file.Key }}</td><td>{{ file.Size|filesize }}</td><td><a href="{{ url_for('download', key=file.Key) }}">Download</a> <a href="{{ url_for('confirm_delete', key=file.Key) }}">Delete</a></td></tr>{% endfor %}
+        </tbody>
+      </table>
+    {% elif not error %}<p class="empty">No files yet.</p>{% endif %}
+  </main>
+</body>
+</html>

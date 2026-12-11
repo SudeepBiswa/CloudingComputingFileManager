@@ -1,0 +1,298 @@
+{
+  "AWSTemplateFormatVersion": "2010-09-09",
+  "Description": "Cloud File Manager October 29 milestone. Review costs and permissions before creating.",
+  "Parameters": {
+    "VpcId": {
+      "Type": "AWS::EC2::VPC::Id",
+      "Description": "Existing VPC with an internet gateway"
+    },
+    "SubnetId": {
+      "Type": "AWS::EC2::Subnet::Id",
+      "Description": "Public subnet in the selected VPC; must have an internet gateway route"
+    },
+    "DemoCidr": {
+      "Type": "String",
+      "AllowedPattern": "(\\d{1,3}\\.){3}\\d{1,3}/32",
+      "Description": "Only the demonstrator's public IPv4 address, followed by /32; never 0.0.0.0/0"
+    },
+    "ImageId": {
+      "Type": "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>",
+      "Default": "/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64"
+    }
+  },
+  "Resources": {
+    "FileBucket": {
+      "Type": "AWS::S3::Bucket",
+      "DeletionPolicy": "Retain",
+      "UpdateReplacePolicy": "Retain",
+      "Properties": {
+        "PublicAccessBlockConfiguration": {
+          "BlockPublicAcls": true,
+          "BlockPublicPolicy": true,
+          "IgnorePublicAcls": true,
+          "RestrictPublicBuckets": true
+        },
+        "OwnershipControls": {
+          "Rules": [
+            {
+              "ObjectOwnership": "BucketOwnerEnforced"
+            }
+          ]
+        },
+        "BucketEncryption": {
+          "ServerSideEncryptionConfiguration": [
+            {
+              "ServerSideEncryptionByDefault": {
+                "SSEAlgorithm": "AES256"
+              }
+            }
+          ]
+        },
+        "VersioningConfiguration": {
+          "Status": "Enabled"
+        },
+        "Tags": [
+          {
+            "Key": "Project",
+            "Value": "CloudFileManager"
+          }
+        ]
+      }
+    },
+    "BucketPolicy": {
+      "Type": "AWS::S3::BucketPolicy",
+      "Properties": {
+        "Bucket": {
+          "Ref": "FileBucket"
+        },
+        "PolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Sid": "DenyInsecureTransport",
+              "Effect": "Deny",
+              "Principal": "*",
+              "Action": "s3:*",
+              "Resource": [
+                {
+                  "Fn::GetAtt": [
+                    "FileBucket",
+                    "Arn"
+                  ]
+                },
+                {
+                  "Fn::Sub": "${FileBucket.Arn}/*"
+                }
+              ],
+              "Condition": {
+                "Bool": {
+                  "aws:SecureTransport": "false"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "AppRole": {
+      "Type": "AWS::IAM::Role",
+      "Properties": {
+        "AssumeRolePolicyDocument": {
+          "Version": "2012-10-17",
+          "Statement": [
+            {
+              "Effect": "Allow",
+              "Principal": {
+                "Service": "ec2.amazonaws.com"
+              },
+              "Action": "sts:AssumeRole"
+            }
+          ]
+        },
+        "ManagedPolicyArns": [
+          {
+            "Fn::Sub": "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+          }
+        ],
+        "Policies": [
+          {
+            "PolicyName": "UploadAndListProjectBucketOnly",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:ListBucket",
+                  "Resource": {
+                    "Fn::GetAtt": [
+                      "FileBucket",
+                      "Arn"
+                    ]
+                  }
+                },
+                {
+                  "Effect": "Allow",
+                  "Action": "s3:PutObject",
+                  "Resource": {
+                    "Fn::Sub": "${FileBucket.Arn}/*"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "PolicyName": "DownloadAndDeleteProjectObjects",
+            "PolicyDocument": {
+              "Version": "2012-10-17",
+              "Statement": [
+                {
+                  "Effect": "Allow",
+                  "Action": [
+                    "s3:GetObject",
+                    "s3:DeleteObject"
+                  ],
+                  "Resource": {
+                    "Fn::Sub": "${FileBucket.Arn}/*"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "InstanceProfile": {
+      "Type": "AWS::IAM::InstanceProfile",
+      "Properties": {
+        "Roles": [
+          {
+            "Ref": "AppRole"
+          }
+        ]
+      }
+    },
+    "WebSecurityGroup": {
+      "Type": "AWS::EC2::SecurityGroup",
+      "Properties": {
+        "GroupDescription": "HTTP demo from one approved IPv4 address. No inbound SSH.",
+        "VpcId": {
+          "Ref": "VpcId"
+        },
+        "SecurityGroupIngress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": {
+              "Ref": "DemoCidr"
+            }
+          }
+        ],
+        "SecurityGroupEgress": [
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 443,
+            "ToPort": 443,
+            "CidrIp": "0.0.0.0/0"
+          },
+          {
+            "IpProtocol": "tcp",
+            "FromPort": 80,
+            "ToPort": 80,
+            "CidrIp": "0.0.0.0/0"
+          }
+        ]
+      }
+    },
+    "WebServer": {
+      "Type": "AWS::EC2::Instance",
+      "DependsOn": "BucketPolicy",
+      "CreationPolicy": {
+        "ResourceSignal": {
+          "Count": 1,
+          "Timeout": "PT15M"
+        }
+      },
+      "Properties": {
+        "ImageId": {
+          "Ref": "ImageId"
+        },
+        "InstanceType": "t3.micro",
+        "CreditSpecification": {
+          "CPUCredits": "standard"
+        },
+        "IamInstanceProfile": {
+          "Ref": "InstanceProfile"
+        },
+        "MetadataOptions": {
+          "HttpTokens": "required",
+          "HttpPutResponseHopLimit": 1,
+          "HttpEndpoint": "enabled"
+        },
+        "BlockDeviceMappings": [
+          {
+            "DeviceName": "/dev/xvda",
+            "Ebs": {
+              "VolumeSize": 8,
+              "VolumeType": "gp3",
+              "Encrypted": true,
+              "DeleteOnTermination": true
+            }
+          }
+        ],
+        "NetworkInterfaces": [
+          {
+            "DeviceIndex": "0",
+            "AssociatePublicIpAddress": true,
+            "SubnetId": {
+              "Ref": "SubnetId"
+            },
+            "GroupSet": [
+              {
+                "Ref": "WebSecurityGroup"
+              }
+            ]
+          }
+        ],
+        "Tags": [
+          {
+            "Key": "Name",
+            "Value": "cloud-file-manager-oct29"
+          },
+          {
+            "Key": "Project",
+            "Value": "CloudFileManager"
+          }
+        ],
+        "UserData": {
+          "Fn::Base64": {
+            "Fn::Sub": "#!/bin/bash\nset -eu\ndnf install -y python3.11 python3.11-pip nginx aws-cfn-bootstrap\ntrap '/opt/aws/bin/cfn-signal -e $? --stack \"${AWS::StackName}\" --resource WebServer --region \"${AWS::Region}\"' EXIT\nid cloudfile >/dev/null 2>&1 || useradd --system --home-dir /opt/cloud-file-manager --shell /sbin/nologin cloudfile\ninstall -d -m 755 /opt/cloud-file-manager\nprintf '%s' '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' | base64 -d | tar -xz -C /opt/cloud-file-manager\ncd /opt/cloud-file-manager\npython3.11 -m venv .venv\n.venv/bin/pip install --disable-pip-version-check -r requirements-lock.txt\numask 077\npython3.11 - <<'PY'\nimport secrets\nfrom pathlib import Path\nPath('/etc/cloud-file-manager.env').write_text(\n    'S3_BUCKET=${FileBucket}\\nAWS_REGION=${AWS::Region}\\n'\n    'FLASK_SECRET_KEY=' + secrets.token_hex(32) + '\\nCOOKIE_SECURE=false\\n')\nPY\ncat > /etc/systemd/system/cloud-file-manager.service <<'SERVICE'\n[Unit]\nDescription=Cloud File Manager Flask application\nAfter=network-online.target\nWants=network-online.target\n\n[Service]\nUser=cloudfile\nGroup=cloudfile\nWorkingDirectory=/opt/cloud-file-manager\nEnvironmentFile=/etc/cloud-file-manager.env\nEnvironment=PYTHONDONTWRITEBYTECODE=1\nExecStart=/opt/cloud-file-manager/.venv/bin/waitress-serve --host=127.0.0.1 --port=8000 --threads=4 --max-request-body-size=11534336 --call app:create_app\nRestart=on-failure\nRestartSec=5\nNoNewPrivileges=true\nPrivateTmp=true\nProtectSystem=strict\nProtectHome=true\nUMask=0077\n\n[Install]\nWantedBy=multi-user.target\nSERVICE\ncat > /etc/nginx/nginx.conf <<'NGINX'\nuser nginx;\nworker_processes auto;\nerror_log /var/log/nginx/error.log;\npid /run/nginx.pid;\ninclude /usr/share/nginx/modules/*.conf;\nevents { worker_connections 1024; }\nhttp {\n    include /etc/nginx/mime.types;\n    default_type application/octet-stream;\n    server_tokens off;\n    server {\n        listen 80 default_server;\n        server_name _;\n        client_max_body_size 11m;\n        location / {\n            proxy_pass http://127.0.0.1:8000;\n            proxy_set_header Host $host;\n            proxy_set_header X-Forwarded-Proto $scheme;\n            proxy_set_header X-Forwarded-For $remote_addr;\n            proxy_read_timeout 90s;\n        }\n    }\n}\nNGINX\nnginx -t\nsystemctl daemon-reload\nsystemctl enable --now cloud-file-manager nginx amazon-ssm-agent\nfor attempt in $(seq 1 30); do\n    if curl -fsS http://127.0.0.1/healthz >/dev/null; then exit 0; fi\n    sleep 2\ndone\nexit 1\n"
+          }
+        }
+      }
+    }
+  },
+  "Outputs": {
+    "DemoUrl": {
+      "Value": {
+        "Fn::Sub": "http://${WebServer.PublicIp}"
+      },
+      "Description": "Restricted HTTP demo; use only non-sensitive samples. No HTTPS is configured."
+    },
+    "InstanceId": {
+      "Value": {
+        "Ref": "WebServer"
+      }
+    },
+    "BucketName": {
+      "Value": {
+        "Ref": "FileBucket"
+      }
+    },
+    "RoleName": {
+      "Value": {
+        "Ref": "AppRole"
+      }
+    }
+  }
+}
